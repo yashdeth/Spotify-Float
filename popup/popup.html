@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spotify Float</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="popup-shell">
+    <header class="popup-header">
+      <div class="brand">
+        <img src="../assets/icon32.png" alt="" width="24" height="24" />
+        <div>
+          <h1>Spotify Float</h1>
+          <div class="status-line">
+            <span class="dot" id="statusDot"></span>
+            <span id="statusLabel">Checking Spotify…</span>
+          </div>
+        </div>
+      </div>
+      <button class="icon-btn" id="openSettingsBtn" title="Settings" aria-label="Open settings">⚙</button>
+    </header>
+
+    <section class="now-playing" id="nowPlayingCard">
+      <img class="art" id="trackArt" alt="" />
+      <div class="track-meta">
+        <div class="track-title" id="trackTitle">No active track</div>
+        <div class="track-artist" id="trackArtist">Open open.spotify.com to connect</div>
+      </div>
+      <div class="mini-controls">
+        <button class="ctrl-btn" id="prevBtn" title="Previous" aria-label="Previous">⏮</button>
+        <button class="ctrl-btn ctrl-play" id="playPauseBtn" title="Play / Pause" aria-label="Play or pause">▶</button>
+        <button class="ctrl-btn" id="nextBtn" title="Next" aria-label="Next">⏭</button>
+      </div>
+    </section>
+
+    <section class="mode-section">
+      <div class="section-label">Presentation Mode</div>
+      <div class="mode-toggle" role="radiogroup" aria-label="Presentation mode">
+        <button class="mode-btn" data-mode="pip" id="modePipBtn">Desktop PiP</button>
+        <button class="mode-btn" data-mode="overlay" id="modeOverlayBtn">Browser Overlay</button>
+      </div>
+    </section>
+
+    <div class="actions">
+      <button class="primary-btn" id="launchBtn">Launch Floating Player</button>
+      <div class="secondary-row">
+        <button class="secondary-btn" id="openSpotifyBtn">Open Spotify</button>
+        <button class="secondary-btn" id="closeOverlayBtn">Hide Overlay</button>
+      </div>
+    </div>
+
+    <div class="feedback" id="feedbackMsg" role="status" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

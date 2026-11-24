@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spotify Float — Settings</title>
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <div class="options-page">
+    <header class="top-bar">
+      <div class="brand">
+        <img src="../assets/icon48.png" alt="" width="36" height="36" />
+        <div>
+          <h1>Spotify Float Settings</h1>
+          <p>Customize your floating player, lyrics typography, shortcuts, and sleep timer.</p>
+        </div>
+      </div>
+      <div class="save-pill" id="saveStatus">All changes saved</div>
+    </header>
+
+    <main class="sections-grid">
+      <!-- General -->
+      <section class="card">
+        <h2>General</h2>
+        <div class="field">
+          <label for="presentationMode">Default presentation mode</label>
+          <select id="presentationMode">
+            <option value="pip">Desktop Floating (Document PiP)</option>
+            <option value="overlay">In-Browser Floating Overlay</option>
+          </select>
+        </div>
+        <label class="toggle-row">
+          <span>Auto-open overlay when Spotify starts playing</span>
+          <input type="checkbox" id="autoOpenOnPlay" />
+        </label>
+        <label class="toggle-row">
+          <span>Restore last minimized / expanded state</span>
+          <input type="checkbox" id="restoreLastState" />
+        </label>
+        <label class="toggle-row">
+          <span>Hide browser overlay when a webpage enters fullscreen</span>
+          <input type="checkbox" id="hideOnFullscreen" />
+        </label>
+        <label class="toggle-row">
+          <span>Auto-display browser overlay across all supported websites (requests optional host permission)</span>
+          <input type="checkbox" id="overlayAllSites" />
+        </label>
+      </section>
+
+      <!-- Appearance -->
+      <section class="card">
+        <h2>Appearance</h2>
+        <div class="field">
+          <label for="theme">Theme</label>
+          <select id="theme">
+            <option value="spotify-glass">Spotify Dark Green Glass</option>
+            <option value="amoled">Pure Black AMOLED</option>
+            <option value="translucent">Translucent Frosted Glass</option>
+            <option value="custom">Custom Accent</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="accentColor">Custom accent color</label>
+          <input type="color" id="accentColor" value="#1db954" />
+        </div>
+        <div class="field">
+          <label for="opacity">Window opacity (<span id="opacityVal">92%</span>)</label>
+          <input type="range" id="opacity" min="0.55" max="1" step="0.01" />
+        </div>
+        <div class="field">
+          <label for="borderRadius">Border radius (<span id="borderRadiusVal">20px</span>)</label>
+          <input type="range" id="borderRadius" min="8" max="32" step="1" />
+        </div>
+        <div class="field">
+          <label for="reducedMotion">Reduced motion</label>
+          <select id="reducedMotion">
+            <option value="system">Follow system preference</option>
+            <option value="always">Always reduce motion</option>
+            <option value="never">Full animations</option>
+          </select>
+        </div>
+        <label class="toggle-row">
+          <span>Enable smooth UI animations</span>
+          <input type="checkbox" id="animationsEnabled" />
+        </label>
+        <label class="toggle-row">
+          <span>Dynamic album-art ambient gradient</span>
+          <input type="checkbox" id="dynamicArtBackground" />
+        </label>
+      </section>
+
+      <!-- Player -->
+      <section class="card">
+        <h2>Player Geometry & Behavior</h2>
+        <div class="two-col">
+          <div class="field">
+            <label for="defaultWidth">Expanded width (px)</label>
+            <input type="number" id="defaultWidth" min="210" max="540" />
+          </div>
+          <div class="field">
+            <label for="defaultHeight">Expanded height (px)</label>
+            <input type="number" id="defaultHeight" min="150" max="680" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="minimizedSize">Minimized orb size (<span id="minimizedSizeVal">72px</span>)</label>
+          <input type="range" id="minimizedSize" min="64" max="80" step="2" />
+        </div>
+        <label class="toggle-row">
+          <span>Remember player & lyrics positions</span>
+          <input type="checkbox" id="rememberPosition" />
+        </label>
+        <label class="toggle-row">
+          <span>Smart edge snapping when dragging near edges</span>
+          <input type="checkbox" id="edgeSnapping" />
+        </label>
+        <label class="toggle-row">
+          <span>Auto-hide into minimized orb after inactivity</span>
+          <input type="checkbox" id="autoHideEnabled" />
+        </label>
+        <div class="field">
+          <label for="autoHideDelaySec">Auto-hide delay (seconds)</label>
+          <input type="number" id="autoHideDelaySec" min="3" max="120" />
+        </div>
+        <label class="toggle-row">
+          <span>Reveal player on hovering minimized orb</span>
+          <input type="checkbox" id="revealOnHover" />
+        </label>
+      </section>
+
+      <!-- Lyrics -->
+      <section class="card">
+        <h2>Lyrics Engine & Typography</h2>
+        <label class="toggle-row">
+          <span>Enable LRCLIB fallback (https://lrclib.net) when Spotify native lyrics are closed</span>
+          <input type="checkbox" id="lyricsFallbackEnabled" />
+        </label>
+        <div class="field">
+          <label for="lyricsFontSize">Font size (<span id="lyricsFontSizeVal">15px</span>)</label>
+          <input type="range" id="lyricsFontSize" min="11" max="24" step="1" />
+        </div>
+        <div class="field">
+          <label for="lyricsLineSpacing">Line spacing (<span id="lyricsLineSpacingVal">1.55</span>)</label>
+          <input type="range" id="lyricsLineSpacing" min="1.2" max="2.2" step="0.05" />
+        </div>
+        <div class="two-col">
+          <div class="field">
+            <label for="lyricsTextAlign">Text alignment</label>
+            <select id="lyricsTextAlign">
+              <option value="left">Left</option>
+              <option value="center">Center</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="lyricsHighlightIntensity">Active highlight intensity</label>
+            <select id="lyricsHighlightIntensity">
+              <option value="subtle">Subtle</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+          </div>
+        </div>
+        <label class="toggle-row">
+          <span>Auto-scroll to currently playing line</span>
+          <input type="checkbox" id="lyricsAutoScroll" />
+        </label>
+        <div class="two-col">
+          <div class="field">
+            <label for="lyricsDefaultWidth">Panel width (px)</label>
+            <input type="number" id="lyricsDefaultWidth" min="230" max="520" />
+          </div>
+          <div class="field">
+            <label for="lyricsDefaultHeight">Panel height (px)</label>
+            <input type="number" id="lyricsDefaultHeight" min="150" max="460" />
+          </div>
+        </div>
+      </section>
+
+      <!-- Keyboard Shortcuts -->
+      <section class="card">
+        <h2>Keyboard Shortcuts</h2>
+        <p class="hint">Click a shortcut field and press your desired key combination. Ignored while typing in text inputs.</p>
+        <div class="shortcut-list" id="shortcutList"></div>
+        <button class="btn-secondary" id="resetShortcutsBtn" type="button">Reset Default Shortcuts</button>
+      </section>
+
+      <!-- Sleep Timer -->
+      <section class="card">
+        <h2>Sleep Timer</h2>
+        <p class="hint">Runs in the background service worker via Chrome Alarms. Pauses Spotify only if music is actively playing.</p>
+        <div class="sleep-status" id="sleepStatusText">No active sleep timer.</div>
+        <div class="preset-row">
+          <button class="btn-secondary" data-sleep="15" type="button">15 min</button>
+          <button class="btn-secondary" data-sleep="30" type="button">30 min</button>
+          <button class="btn-secondary" data-sleep="45" type="button">45 min</button>
+          <button class="btn-secondary" data-sleep="60" type="button">60 min</button>
+        </div>
+        <div class="custom-sleep-row">
+          <input type="number" id="customSleepMin" min="1" max="720" placeholder="Custom minutes" />
+          <button class="btn-primary" id="setCustomSleepBtn" type="button">Start Timer</button>
+          <button class="btn-danger" id="clearSleepBtn" type="button">Clear</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="options.js"></script>
+</body>
+</html>
