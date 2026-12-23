@@ -77,13 +77,14 @@
           bar.querySelector('[data-testid="context-item-link"]') ||
           bar.querySelector('[data-testid="nowplaying-track-link"]') ||
           bar.querySelector('a[href*="/track/"]') ||
+          bar.querySelector('a[href*="/episode/"]') ||
           bar.querySelector('a[href*="/album/"]');
         if (titleEl) title = (titleEl.textContent || '').trim();
       }
 
       if (!artist) {
         const artistEls = bar.querySelectorAll(
-          '[data-testid="context-item-info-artist"], a[href*="/artist/"]'
+          '[data-testid="context-item-info-artist"], [data-testid="context-item-info-artists"] a, [data-testid="context-item-info-subtitles"] a, a[href*="/artist/"]'
         );
         if (artistEls.length > 0) {
           const names = Array.from(artistEls)
@@ -149,53 +150,104 @@
   }
 
   /**
-   * Detect Spotify's native visible lyrics panel and active line.
+   * Detect Spotify's native full-page lyrics panel (excluding the compact Now Playing
+   * right-sidebar preview card, which only shows one paragraph at a time).
    */
+  function isInsideSidebarPreview(el) {
+    if (!el || typeof el.closest !== 'function') return false;
+    return Boolean(
+      el.closest('aside, [data-testid="now-playing-view"], [aria-label*="Now playing" i]')
+    );
+  }
+
+  function findVisibleLyricsLines() {
+    const mainRoot = document.querySelector('main') || document;
+    const primary = Array.from(mainRoot.querySelectorAll('[data-testid="fullscreen-lyric"]')).filter(
+      (el) => !isInsideSidebarPreview(el)
+    );
+    if (primary.length >= 6) return primary;
+
+    const secondary = Array.from(mainRoot.querySelectorAll('[data-testid="lyrics-line"]')).filter(
+      (el) => !isInsideSidebarPreview(el)
+    );
+    if (secondary.length >= 6) return secondary;
+    return [];
+  }
+
   function findVisibleLyricsContainer() {
-    const lineNode = document.querySelector('[data-testid="fullscreen-lyric"]');
-    if (lineNode && lineNode.parentElement) {
-      return lineNode.parentElement;
+    const lines = findVisibleLyricsLines();
+    if (lines.length > 0 && lines[0].parentElement) {
+      return lines[0].parentElement;
     }
     return null;
   }
 
+  function isBrightWhiteColor(colorStr) {
+    const m = (colorStr || '').match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)/i);
+    if (!m) return false;
+    const r = Number(m[1]);
+    const g = Number(m[2]);
+    const b = Number(m[3]);
+    const a = m[4] !== undefined ? Number(m[4]) : 1;
+    return r >= 240 && g >= 240 && b >= 240 && a >= 0.92;
+  }
+
+  function getLyricNodeSignal(node) {
+    const cls = (node.className || '').toString().toLowerCase();
+    const explicit =
+      node.getAttribute('aria-current') === 'true' ||
+      node.getAttribute('data-active') === 'true' ||
+      cls.includes('active');
+
+    let brightWhite = false;
+    const targets = [node, node.firstElementChild].filter(Boolean);
+    for (const el of targets) {
+      try {
+        const style = window.getComputedStyle(el);
+        const opacity = parseFloat(style.opacity || '1');
+        if (isBrightWhiteColor(style.color) && opacity >= 0.95) {
+          brightWhite = true;
+          break;
+        }
+      } catch {
+        // Ignore computed style failure
+      }
+    }
+    return { explicit, brightWhite };
+  }
+
   function extractNativeVisibleLyrics() {
-    const lineNodes = Array.from(document.querySelectorAll('[data-testid="fullscreen-lyric"]'));
-    if (lineNodes.length === 0) return null;
+    const lineNodes = findVisibleLyricsLines();
+    if (lineNodes.length < 6) return null;
 
     const lines = [];
-    let activeIndex = -1;
+    const signals = [];
 
     for (let i = 0; i < lineNodes.length; i++) {
       const node = lineNodes[i];
       const text = (node.textContent || '').trim();
       if (!text) continue;
-      const idx = lines.length;
       lines.push(text);
+      signals.push(getLyricNodeSignal(node));
+    }
 
-      // Spotify highlights active lyric lines via brighter color / opacity / active attribute
-      if (activeIndex === -1) {
-        const cls = (node.className || '').toString().toLowerCase();
-        const ariaCurrent = node.getAttribute('aria-current');
-        if (ariaCurrent === 'true' || cls.includes('active')) {
-          activeIndex = idx;
-        } else {
-          try {
-            const style = window.getComputedStyle(node);
-            const color = style.color || '';
-            const opacity = parseFloat(style.opacity || '1');
-            // Active line on Spotify is pure white rgb(255, 255, 255) at full opacity
-            if (color === 'rgb(255, 255, 255)' && opacity >= 0.95) {
-              activeIndex = idx;
-            }
-          } catch {
-            // Ignore computed style failure
-          }
-        }
+    if (lines.length < 6) return null;
+
+    let activeIndex = -1;
+    const explicitIdx = signals.findIndex((s) => s.explicit);
+    if (explicitIdx !== -1) {
+      activeIndex = explicitIdx;
+    } else {
+      const whiteIndices = [];
+      for (let i = 0; i < signals.length; i++) {
+        if (signals[i].brightWhite) whiteIndices.push(i);
+      }
+      // Only treat white color as active highlight when it distinguishes active line(s) from dimmed lines
+      if (whiteIndices.length >= 1 && whiteIndices.length <= 2 && whiteIndices.length < lines.length) {
+        activeIndex = whiteIndices[whiteIndices.length - 1];
       }
     }
 
-    if (lines.length === 0) return null;
     return { lines, activeIndex };
   }
 
@@ -203,7 +255,15 @@
     if (!lastTrackKey) return;
     const native = extractNativeVisibleLyrics();
     if (!native) {
-      lastNativeLyricsSig = '';
+      if (lastNativeLyricsSig) {
+        lastNativeLyricsSig = '';
+        sendRuntimeMessage(MESSAGE_TYPES.SPOTIFY_NATIVE_LYRICS, {
+          trackKey: lastTrackKey,
+          lines: [],
+          activeIndex: -1,
+          cleared: true,
+        });
+      }
       return;
     }
     const sig = `${lastTrackKey}|${native.activeIndex}|${native.lines.length}`;
@@ -234,23 +294,15 @@
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['class', 'style', 'aria-current'],
+        attributeFilter: ['class', 'style', 'aria-current', 'data-active'],
       });
       pushNativeLyricsIfChanged();
     }
   }
 
-  function readAndSendState(force = false) {
-    if (!chrome.runtime?.id) {
-      cleanup();
-      return;
-    }
-
-    const now = Date.now();
-    if (!force && now - lastSnapshotSentAt < 180) return;
-
+  function buildSnapshot(now = Date.now()) {
     const bar = findNowPlayingBar(document);
-    if (!bar) return;
+    if (!bar) return null;
 
     ensureBarObserver(bar);
     ensureLyricsObserver();
@@ -262,14 +314,13 @@
     const liked = getLikedState(bar);
     const { queue, queueAvailable } = extractVisibleQueue();
 
-    const trackKey = buildTrackKey(meta.title, meta.artist, times.duration);
+    const trackKey = buildTrackKey(meta.title, meta.artist);
     if (trackKey !== lastTrackKey) {
       lastTrackKey = trackKey;
       lastNativeLyricsSig = '';
     }
 
-    lastSnapshotSentAt = now;
-    sendRuntimeMessage(MESSAGE_TYPES.SPOTIFY_TAB_STATE, {
+    return {
       connected: true,
       title: meta.title,
       artist: meta.artist,
@@ -287,9 +338,25 @@
       queue,
       queueAvailable,
       updatedAt: now,
-    });
+    };
+  }
 
+  async function readAndSendState(force = false) {
+    if (!chrome.runtime?.id) {
+      cleanup();
+      return null;
+    }
+
+    const now = Date.now();
+    if (!force && now - lastSnapshotSentAt < 180) return null;
+
+    const snapshot = buildSnapshot(now);
+    if (!snapshot) return null;
+
+    lastSnapshotSentAt = now;
+    await sendRuntimeMessage(MESSAGE_TYPES.SPOTIFY_TAB_STATE, snapshot);
     pushNativeLyricsIfChanged();
+    return snapshot;
   }
 
   const debouncedReadAndSend = debounce(() => readAndSendState(false), 120);
@@ -317,8 +384,13 @@
     if (!isValidMessage(message)) return false;
 
     if (message.type === MESSAGE_TYPES.PING_SPOTIFY) {
-      readAndSendState(true);
-      sendResponse({ ok: true });
+      const snapshot = buildSnapshot(Date.now());
+      if (snapshot) {
+        lastSnapshotSentAt = snapshot.updatedAt;
+        sendRuntimeMessage(MESSAGE_TYPES.SPOTIFY_TAB_STATE, snapshot);
+        pushNativeLyricsIfChanged();
+      }
+      sendResponse({ ok: true, state: snapshot });
       return false;
     }
 
@@ -365,8 +437,15 @@
     readAndSendState(false);
   }, 2000);
 
-  window.addEventListener('beforeunload', () => {
-    sendRuntimeMessage(MESSAGE_TYPES.SPOTIFY_TAB_DISCONNECTED, {});
+  let disconnectedSent = false;
+  function handleUnload() {
+    if (!disconnectedSent) {
+      disconnectedSent = true;
+      sendRuntimeMessage(MESSAGE_TYPES.SPOTIFY_TAB_DISCONNECTED, {});
+    }
     cleanup();
-  });
+  }
+
+  window.addEventListener('pagehide', handleUnload);
+  window.addEventListener('beforeunload', handleUnload);
 })();

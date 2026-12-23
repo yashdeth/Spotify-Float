@@ -15,7 +15,7 @@ A lightweight, Manifest V3 Chrome extension that adds a glassmorphism floating m
   - Hidden by default — opens only when you click the **Lyrics** button, keeping the main player intact.
   - **Priority 1**: Reads Spotify's visible native lyrics interface when open.
   - **Priority 2**: Falls back to [LRCLIB](https://lrclib.net/) (`/api/get` then `/api/search` with variant-aware scoring that rejects live/instrumental/duration mismatches).
-  - Frame-smooth `requestAnimationFrame` timestamp interpolation, auto-scroll, font-size/spacing/alignment controls, independent drag & resize, and stale-response cancellation.
+  - Frame-smooth `requestAnimationFrame` timestamp interpolation, auto-scroll, font-size/spacing/alignment controls, compact takeover mode, and stale-response cancellation.
 - **Smart Features**: Smart edge snapping, auto-hide after inactivity with hover-to-reveal, configurable keyboard shortcuts, 4 glassmorphism themes + custom accent + opacity slider, dynamic album-art ambient gradient, persistent `chrome.alarms` sleep timer (pauses only active playback), local recently played history, and visible queue preview when available.
 
 ---
@@ -42,8 +42,8 @@ Click the **Spotify Float** icon in the Chrome toolbar:
 
 ### 3. Use the Compact Lyrics Panel
 - Click the **Lyrics** button in the floating player (or press `Ctrl + Shift + L`).
-- Drag the lyrics panel header to position it independently, resize it from the bottom-right corner, or adjust font size with `A-` / `A+`.
-- Closing the lyrics panel leaves the main player open.
+- Adjust font size with `A-` / `A+`, or resize the player window for a larger or ultra-compact lyrics view.
+- Closing the lyrics view returns cleanly to the full artwork banner without closing the player.
 
 ### 4. Configure Settings
 Click the gear icon in the floating player or popup (or right-click the extension icon → **Options**) to customize themes, opacity, border radius, reduced motion, default dimensions, edge snapping, auto-hide, lyrics typography, keyboard shortcuts, and the sleep timer.

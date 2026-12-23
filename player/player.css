@@ -402,8 +402,9 @@
 .sf-lyrics-viewport {
   position: relative;
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 36% 4px;
+  padding: 28px 4px;
   scroll-behavior: smooth;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
@@ -427,6 +428,14 @@
     opacity 180ms ease;
   transform-origin: center center;
   word-break: break-word;
+}
+
+.sf-lyric-line.sf-lyric-seekable {
+  cursor: pointer;
+}
+
+.sf-lyric-line.sf-lyric-seekable:hover {
+  color: var(--sf-text-primary);
 }
 
 .sf-lyrics-list[data-align="left"] .sf-lyric-line {
@@ -865,8 +874,16 @@
   font-size: 11px;
 }
 
+.sf-compact-exit-lyrics {
+  display: none;
+  color: var(--sf-accent);
+}
+
 /* Ultra-compact Lyrics Takeover: below 220px height with Lyrics ON, lyrics take over the whole window */
 @container (max-height: 220px) {
+  .sf-player:has(.sf-body.sf-lyrics-mode) .sf-compact-exit-lyrics {
+    display: inline-flex;
+  }
   .sf-body.sf-lyrics-mode .sf-deck,
   .sf-body.sf-lyrics-mode .sf-lyrics-bar {
     display: none !important;
@@ -878,7 +895,7 @@
     border-radius: 0;
   }
   .sf-body.sf-lyrics-mode .sf-lyrics-viewport {
-    padding: 32% 4px;
+    padding: 24px 4px;
   }
   .sf-header {
     padding-bottom: 2px;
@@ -933,6 +950,7 @@
   left: 10px;
   right: 10px;
   bottom: 10px;
+  z-index: 5;
   padding: 6px 10px;
   border-radius: 9px;
   background: rgba(12, 16, 15, 0.94);
@@ -956,6 +974,7 @@
   position: absolute;
   right: 3px;
   bottom: 3px;
+  z-index: 4;
   width: 14px;
   height: 14px;
   cursor: nwse-resize;

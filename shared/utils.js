@@ -42,20 +42,16 @@ export function normalizeText(text) {
     .toLowerCase()
     .replace(/[’'`]/g, "'")
     .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9\s']/g, ' ')
+    .replace(/[^\p{L}\p{N}\s']/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-export function buildTrackKey(title, artist, durationSec = 0) {
+export function buildTrackKey(title, artist) {
   const normTitle = normalizeText(title);
   const normArtist = normalizeText(artist);
   if (!normTitle && !normArtist) return '';
-  const roundedDuration =
-    typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > 0
-      ? Math.round(durationSec)
-      : 0;
-  return `${normTitle}|${normArtist}|${roundedDuration}`;
+  return `${normTitle}|${normArtist}`;
 }
 
 export function escapeHtml(str) {

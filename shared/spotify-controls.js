@@ -184,14 +184,23 @@ export function readPlaybackTimes(bar) {
 
   let position = null;
   let duration = null;
+  let remaining = null;
 
   const posEl = bar.querySelector('[data-testid="playback-position"]');
   const durEl = bar.querySelector('[data-testid="playback-duration"]');
   if (posEl) position = parseTimeString(posEl.textContent || '');
-  if (durEl) duration = parseTimeString(durEl.textContent || '');
+  if (durEl) {
+    const durText = (durEl.textContent || '').trim();
+    const parsedDur = parseTimeString(durText);
+    if (durText.startsWith('-')) {
+      remaining = parsedDur;
+    } else {
+      duration = parsedDur;
+    }
+  }
 
   // Fallback: scan short text nodes in bar matching MM:SS or H:MM:SS
-  if (position === null || duration === null) {
+  if (position === null || (duration === null && remaining === null)) {
     const timeNodes = [];
     const candidates = bar.querySelectorAll('div, span');
     for (const node of candidates) {
@@ -199,13 +208,20 @@ export function readPlaybackTimes(bar) {
         const txt = (node.textContent || '').trim();
         if (/^-?\d{1,2}:\d{2}(:\d{2})?$/.test(txt)) {
           const parsed = parseTimeString(txt);
-          if (parsed !== null) timeNodes.push(parsed);
+          if (parsed !== null) {
+            timeNodes.push({ val: parsed, isNeg: txt.startsWith('-') });
+          }
         }
       }
     }
     if (timeNodes.length >= 2) {
-      if (position === null) position = timeNodes[0];
-      if (duration === null) duration = timeNodes[timeNodes.length - 1];
+      if (position === null) position = timeNodes[0].val;
+      const last = timeNodes[timeNodes.length - 1];
+      if (last.isNeg) {
+        if (remaining === null) remaining = last.val;
+      } else if (duration === null) {
+        duration = last.val;
+      }
     }
   }
 
@@ -219,6 +235,11 @@ export function readPlaybackTimes(bar) {
       if (duration === null || duration === 0) duration = isMs ? maxVal / 1000 : maxVal;
       if (position === null) position = isMs ? curVal / 1000 : curVal;
     }
+  }
+
+  // If Spotify is displaying remaining time (-MM:SS) and progressInput didn't give duration, reconstruct total
+  if ((duration === null || duration === 0) && remaining !== null && position !== null) {
+    duration = position + remaining;
   }
 
   return {

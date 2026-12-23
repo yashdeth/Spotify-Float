@@ -1,6 +1,6 @@
 import { DEFAULT_SETTINGS, DEFAULT_SHORTCUTS, MESSAGE_TYPES } from '../shared/constants.js';
 import { sendRuntimeMessage } from '../shared/messaging.js';
-import { eventToShortcut, formatShortcutLabel, formatTime } from '../shared/utils.js';
+import { clamp, eventToShortcut, formatShortcutLabel, formatTime } from '../shared/utils.js';
 
 const saveStatus = document.getElementById('saveStatus');
 const shortcutList = document.getElementById('shortcutList');
@@ -47,6 +47,8 @@ function bindValueControl(id, key, transform = (v) => v, displayId = null, displ
   const el = document.getElementById(id);
   if (!el) return;
   const isCheckbox = el.type === 'checkbox';
+  const isNumber = el.type === 'number';
+  const eventName = isCheckbox || isNumber || el.tagName === 'SELECT' ? 'change' : 'input';
 
   const updateDisplay = (val) => {
     if (displayId) {
@@ -62,9 +64,15 @@ function bindValueControl(id, key, transform = (v) => v, displayId = null, displ
   }
   updateDisplay(currentSettings[key]);
 
-  el.addEventListener(isCheckbox || el.tagName === 'SELECT' ? 'change' : 'input', async () => {
+  el.addEventListener(eventName, async () => {
     const raw = isCheckbox ? el.checked : el.value;
-    const val = transform(raw);
+    let val = transform(raw);
+    if (isNumber) {
+      const min = el.min !== '' ? Number(el.min) : -Infinity;
+      const max = el.max !== '' ? Number(el.max) : Infinity;
+      val = clamp(Number.isFinite(val) ? val : currentSettings[key], min, max);
+      el.value = String(val);
+    }
     updateDisplay(val);
 
     // Request optional host permission cleanly when user enables persistent all-sites overlay
@@ -181,8 +189,6 @@ async function init() {
   bindValueControl('lyricsTextAlign', 'lyricsTextAlign');
   bindValueControl('lyricsHighlightIntensity', 'lyricsHighlightIntensity');
   bindValueControl('lyricsAutoScroll', 'lyricsAutoScroll', Boolean);
-  bindValueControl('lyricsDefaultWidth', 'lyricsDefaultWidth', Number);
-  bindValueControl('lyricsDefaultHeight', 'lyricsDefaultHeight', Number);
 
   renderShortcuts();
   updateSleepStatusUi();
@@ -208,12 +214,17 @@ document.querySelectorAll('[data-sleep]').forEach((btn) => {
 
 document.getElementById('setCustomSleepBtn').addEventListener('click', async () => {
   const mins = Number(customSleepMin.value);
-  if (!Number.isFinite(mins) || mins < 1) return;
+  if (!Number.isFinite(mins) || mins < 1 || mins > 720) {
+    flashSaved('Enter 1–720 min');
+    return;
+  }
   const res = await sendRuntimeMessage(MESSAGE_TYPES.SET_SLEEP_TIMER, { minutes: mins });
   if (res?.ok) {
     sleepTimerEnd = res.sleepTimerEnd;
     updateSleepStatusUi();
     flashSaved(`Timer set: ${mins}m`);
+  } else {
+    flashSaved(res?.error || 'Could not set timer');
   }
 });
 

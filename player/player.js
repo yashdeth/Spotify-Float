@@ -113,7 +113,7 @@ async function openPipWindow() {
         try {
           if (minimized) {
             // Capture current expanded outer dimensions before shrinking
-            if (pipWindow.outerWidth > 160 && pipWindow.outerHeight > 160) {
+            if (pipWindow.outerWidth >= 180 && pipWindow.outerHeight >= 100) {
               savedExpandedOuter = {
                 width: pipWindow.outerWidth,
                 height: pipWindow.outerHeight,

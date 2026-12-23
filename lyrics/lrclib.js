@@ -34,9 +34,15 @@ export function extractVariantFlags(text) {
 export function stripEditionTags(title) {
   if (typeof title !== 'string') return '';
   return title
-    .replace(/\s*[\(\[][^\)\]]*(remaster|live|feat\.?|ft\.?|version|edit|explicit|clean|deluxe|bonus|mono|stereo|single|album)[^\)\]]*[\)\]]/gi, '')
-    .replace(/\s*-\s*(remaster(ed)?(\s*\d{4})?|live.*|radio edit|single version|acoustic|explicit|clean|mono|stereo).*$/i, '')
-    .replace(/\s+(feat\.?|ft\.?)\s+.*$/i, '')
+    .replace(
+      /\s*[\(\[][^\)\]]*(remaster|live|feat\.?|ft\.?|with\s|from\s|version|edit|explicit|clean|deluxe|bonus|mono|stereo|single|album|soundtrack|anniversary)[^\)\]]*[\)\]]/gi,
+      ''
+    )
+    .replace(
+      /\s*-\s*(remaster(ed)?(\s*\d{4})?|live.*|radio edit|single version|acoustic|explicit|clean|mono|stereo|from\s.*|soundtrack.*|\d{4}\s+mix.*|bonus track.*).*$/i,
+      ''
+    )
+    .replace(/\s+(feat\.?|ft\.?|featuring)\s+.*$/i, '')
     .trim();
 }
 
@@ -143,8 +149,12 @@ export function scoreCandidate(target, candidate) {
     if (albumSim >= 0.7) albumBonus = 0.08;
   }
 
-  // Prefer synchronized lyrics
-  const syncedBonus = hasSynced ? 0.14 : 0;
+  // Prefer synchronized lyrics and fuller lyric transcripts over tiny 1-paragraph stubs
+  const syncedLineCount = hasSynced ? candidate.syncedLyrics.trim().split('\n').length : 0;
+  const plainLineCount = hasPlain ? candidate.plainLyrics.trim().split('\n').length : 0;
+  const maxLines = Math.max(syncedLineCount, plainLineCount);
+  const syncedBonus = hasSynced && syncedLineCount >= 4 ? 0.14 : hasSynced ? 0.05 : 0;
+  const stubPenalty = maxLines < 4 ? 0.25 : 0;
 
   const score =
     titleSim * 0.42 +
@@ -152,7 +162,8 @@ export function scoreCandidate(target, candidate) {
     durationScore * 0.16 +
     albumBonus +
     syncedBonus -
-    variantPenalty;
+    variantPenalty -
+    stubPenalty;
 
   if (score < 0.62) {
     return { score, rejected: true, reason: `Score below threshold (${score.toFixed(2)})` };
@@ -260,18 +271,28 @@ export async function fetchFromLrclib(track, { signal, fetchImpl = fetch } = {})
     }
   }
 
-  // Step 2: Fallback to /api/search with cleaned title + primary artist
-  const primaryArtist = artist.split(/,|&|feat\.?|ft\.?/i)[0].trim() || artist;
+  // Step 2: Fallback to /api/search with cleaned title + artist variants
+  const primaryArtist = artist.split(/,|&|·|\/|feat\.?|ft\.?/i)[0].trim() || artist;
   const coreTitle = stripEditionTags(title) || title;
-  const searchParams = new URLSearchParams({
-    track_name: coreTitle,
-    artist_name: primaryArtist,
-  });
 
-  const searchRes = await fetchJson(`${LRCLIB_BASE}/search?${searchParams.toString()}`, signal, fetchImpl);
-  if (Array.isArray(searchRes.data) && searchRes.data.length > 0) {
-    const best = selectBestCandidate(track, searchRes.data);
-    if (best) return formatResult(best);
+  const searchQueries = [];
+  if (artist !== primaryArtist) {
+    searchQueries.push(new URLSearchParams({ track_name: coreTitle, artist_name: artist }));
+  }
+  searchQueries.push(new URLSearchParams({ track_name: coreTitle, artist_name: primaryArtist }));
+  searchQueries.push(new URLSearchParams({ q: `${coreTitle} ${primaryArtist}` }));
+
+  for (const params of searchQueries) {
+    try {
+      const searchRes = await fetchJson(`${LRCLIB_BASE}/search?${params.toString()}`, signal, fetchImpl);
+      if (Array.isArray(searchRes.data) && searchRes.data.length > 0) {
+        const best = selectBestCandidate(track, searchRes.data);
+        if (best) return formatResult(best);
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+      throw err;
+    }
   }
 
   return null;

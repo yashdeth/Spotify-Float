@@ -54,7 +54,7 @@
     {
       "resources": [
         "shared/*.js",
-        "lyrics/*.js",
+        "lyrics/lrc-parser.js",
         "player/player-ui.js",
         "player/player.css",
         "content/overlay.css",

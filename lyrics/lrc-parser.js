@@ -61,7 +61,7 @@ export function parseLrc(lrcText) {
     const lyricText = trimmed.replace(TIMESTAMP_GLOBAL_RE, '').trim();
     for (const time of timestamps) {
       timedLines.push({
-        time: Math.max(0, Number((time + offsetMs / 1000).toFixed(3))),
+        time,
         text: lyricText,
       });
     }
@@ -69,6 +69,17 @@ export function parseLrc(lrcText) {
 
   if (timedLines.length === 0) {
     return { synced: false, lines: [], offsetMs };
+  }
+
+  // Apply global [offset:ms] uniformly regardless of where the tag appeared
+  if (offsetMs !== 0) {
+    for (const item of timedLines) {
+      item.time = Math.max(0, Number((item.time + offsetMs / 1000).toFixed(3)));
+    }
+  } else {
+    for (const item of timedLines) {
+      item.time = Math.max(0, Number(item.time.toFixed(3)));
+    }
   }
 
   // Stable sort by timestamp ascending
@@ -80,7 +91,7 @@ export function parseLrc(lrcText) {
     const item = timedLines[i];
     if (!item.text) {
       // Collapse consecutive empty cues into one subtle instrumental break
-      if (cleaned.length > 0 && cleaned[cleaned.length - 1].text !== '') {
+      if (cleaned.length > 0 && cleaned[cleaned.length - 1].text !== '♪') {
         cleaned.push({ time: item.time, text: '♪' });
       }
     } else {

@@ -48,7 +48,6 @@ async function ensureInitialized() {
     const stored = await storageGet([
       STORAGE_KEYS.SLEEP_TIMER,
       STORAGE_KEYS.OVERLAY_ACTIVE,
-      STORAGE_KEYS.LAST_SNAPSHOT,
     ]);
 
     overlaySessionActive = Boolean(stored[STORAGE_KEYS.OVERLAY_ACTIVE]);
@@ -79,7 +78,15 @@ async function discoverSpotifyTabs() {
     await Promise.all(
       tabs
         .filter((tab) => typeof tab.id === 'number')
-        .map((tab) => sendTabMessage(tab.id, MESSAGE_TYPES.PING_SPOTIFY, {}))
+        .map(async (tab) => {
+          const res = await sendTabMessage(tab.id, MESSAGE_TYPES.PING_SPOTIFY, {});
+          if (res?.ok && res.state) {
+            const result = stateManager.ingestSpotifyTabUpdate(tab.id, res.state);
+            if (result.accepted && result.trackChanged) {
+              lyricsCoordinator.cancelInFlight(result.state.trackKey);
+            }
+          }
+        })
     );
   } catch {
     // Ignore tab query errors
@@ -192,16 +199,18 @@ async function handleGetLyrics(forceRefresh = false) {
     };
   }
 
-  // Notify listeners that lyrics are loading
-  stateManager.applyLyricsUpdate({
-    trackKey: state.trackKey,
-    status: LYRICS_STATUS.LOADING,
-    source: null,
-    synced: false,
-    lines: [],
-    currentLyricIndex: -1,
-    error: null,
-  });
+  // Notify listeners that lyrics are loading (avoid duplicate transition if already loading this track)
+  if (forceRefresh || state.lyricsStatus !== LYRICS_STATUS.LOADING || state.lyricsTrackKey !== state.trackKey) {
+    stateManager.applyLyricsUpdate({
+      trackKey: state.trackKey,
+      status: LYRICS_STATUS.LOADING,
+      source: null,
+      synced: false,
+      lines: [],
+      currentLyricIndex: -1,
+      error: null,
+    });
+  }
 
   const settings = await getSettings();
   const resolved = await lyricsCoordinator.resolveLyrics(
@@ -272,12 +281,15 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 
   const currentTabId = stateManager.getState().activeTabId;
   if (typeof currentTabId === 'number') {
-    await sendTabMessage(currentTabId, MESSAGE_TYPES.PING_SPOTIFY, {});
+    const pingRes = await sendTabMessage(currentTabId, MESSAGE_TYPES.PING_SPOTIFY, {});
+    if (pingRes?.ok && pingRes.state) {
+      stateManager.ingestSpotifyTabUpdate(currentTabId, pingRes.state);
+    } else {
+      await discoverSpotifyTabs();
+    }
   } else {
     await discoverSpotifyTabs();
   }
-  // Allow Spotify content script brief window to report fresh live state after cold wake
-  await new Promise((r) => setTimeout(r, 350));
 
   const state = stateManager.getState();
   let didPause = false;
@@ -376,14 +388,6 @@ async function openFloatingPlayer(requestedMode, activeTabId) {
       targetId = activeTab?.id;
     }
     const primaryRes = await injectOverlayIntoTab(targetId);
-    // Also mount seamlessly on all other already-open supported tabs in background
-    chrome.tabs.query({}).then((allTabs) => {
-      for (const t of allTabs) {
-        if (typeof t.id === 'number' && t.id !== targetId && isSupportedWebUrl(t.url) && !t.url.startsWith('https://open.spotify.com/')) {
-          injectOverlayIntoTab(t.id).catch(() => {});
-        }
-      }
-    }).catch(() => {});
     return primaryRes;
   }
 
@@ -410,7 +414,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   await ensureInitialized();
   if (!overlaySessionActive) return;
   const settings = await getSettings();
-  if (settings.presentationMode !== PRESENTATION_MODES.OVERLAY) return;
+  if (settings.presentationMode !== PRESENTATION_MODES.OVERLAY || !settings.overlayAllSites) return;
   injectOverlayIntoTab(tabId).catch(() => {});
 });
 
@@ -431,7 +435,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     isSupportedWebUrl(tab.url)
   ) {
     const settings = await getSettings();
-    if (settings.presentationMode === PRESENTATION_MODES.OVERLAY) {
+    if (settings.presentationMode === PRESENTATION_MODES.OVERLAY && settings.overlayAllSites) {
       injectOverlayIntoTab(tabId).catch(() => {});
     }
   }
@@ -496,6 +500,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const tabId = sender?.tab?.id;
         if (tabId !== stateManager.getState().activeTabId) {
           sendResponse({ ok: false });
+          return;
+        }
+        if (payload.cleared || !Array.isArray(payload.lines) || payload.lines.length === 0) {
+          lyricsCoordinator.clearSpotifyNativeLyrics(payload.trackKey);
+          const cur = stateManager.getState();
+          if (cur.trackKey === payload.trackKey && cur.lyricsSource === 'spotify') {
+            stateManager.applyLyricsUpdate({
+              trackKey: payload.trackKey,
+              status: LYRICS_STATUS.IDLE,
+              source: null,
+              synced: false,
+              lines: [],
+              currentLyricIndex: -1,
+              error: null,
+            });
+          }
+          sendResponse({ ok: true });
           return;
         }
         const nativePayload = lyricsCoordinator.ingestSpotifyNativeLyrics(
@@ -632,6 +653,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const updated = await saveSettings(payload);
         broadcastRuntime(MESSAGE_TYPES.SETTINGS_UPDATED, updated);
         broadcastToOverlayTabs(MESSAGE_TYPES.SETTINGS_UPDATED, updated);
+
+        // Sync default player dimensions to active geometry when explicitly changed in Settings
+        if (payload.defaultWidth !== undefined || payload.defaultHeight !== undefined) {
+          const current = globalUiState || (await getGeometry());
+          globalUiState = {
+            ...current,
+            expanded: {
+              ...current.expanded,
+              ...(payload.defaultWidth !== undefined ? { width: updated.defaultWidth } : {}),
+              ...(payload.defaultHeight !== undefined ? { height: updated.defaultHeight } : {}),
+            },
+          };
+          await saveGeometryNow(globalUiState);
+          broadcastRuntime(MESSAGE_TYPES.OVERLAY_UI_STATE_UPDATED, globalUiState);
+          broadcastToOverlayTabs(MESSAGE_TYPES.OVERLAY_UI_STATE_UPDATED, globalUiState);
+        }
+
         sendResponse({ ok: true, settings: updated });
         return;
       }
@@ -678,8 +716,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true; // Keep message channel open for async response
 });
 
-chrome.runtime.onInstalled.addListener(() => {
-  ensureInitialized();
+chrome.runtime.onInstalled.addListener(async () => {
+  await ensureInitialized();
+  // Auto-inject into already-open Spotify Web Player tabs so users don't need a manual refresh
+  try {
+    const tabs = await chrome.tabs.query({ url: 'https://open.spotify.com/*' });
+    for (const tab of tabs) {
+      if (typeof tab.id === 'number') {
+        chrome.scripting
+          .executeScript({ target: { tabId: tab.id }, files: ['content/spotify.js'] })
+          .catch(() => {});
+      }
+    }
+  } catch {
+    // Ignore
+  }
 });
 
 chrome.runtime.onStartup.addListener(() => {

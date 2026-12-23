@@ -190,11 +190,12 @@ export class StateManager {
         ? snapshot.duration
         : prev.duration;
 
-    const nextTrackKey = buildTrackKey(nextTitle, nextArtist, nextDuration);
+    const nextTrackKey = buildTrackKey(nextTitle, nextArtist);
     const trackChanged = Boolean(nextTrackKey !== prev.trackKey);
 
     const metadataChanged =
       trackChanged ||
+      Math.round(prev.duration || 0) !== Math.round(nextDuration || 0) ||
       prev.activeTabId !== tabId ||
       prev.connected !== true ||
       prev.album !== (snapshot.album ?? prev.album) ||

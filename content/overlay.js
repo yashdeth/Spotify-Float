@@ -68,11 +68,23 @@
     const overlayCss = document.createElement('link');
     overlayCss.rel = 'stylesheet';
     overlayCss.href = chrome.runtime.getURL('content/overlay.css');
-    shadow.appendChild(overlayCss);
 
     const playerCss = document.createElement('link');
     playerCss.rel = 'stylesheet';
     playerCss.href = chrome.runtime.getURL('player/player.css');
+
+    const waitStyles = Promise.all([
+      new Promise((resolve) => {
+        overlayCss.addEventListener('load', resolve, { once: true });
+        overlayCss.addEventListener('error', resolve, { once: true });
+      }),
+      new Promise((resolve) => {
+        playerCss.addEventListener('load', resolve, { once: true });
+        playerCss.addEventListener('error', resolve, { once: true });
+      }),
+    ]);
+
+    shadow.appendChild(overlayCss);
     shadow.appendChild(playerCss);
 
     const mountRoot = document.createElement('div');
@@ -81,6 +93,7 @@
     shadow.appendChild(mountRoot);
 
     (document.documentElement || document.body).appendChild(hostEl);
+    await waitStyles;
 
     uiInstance = new SpotifyFloatUI({
       mountEl: mountRoot,

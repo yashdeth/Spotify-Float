@@ -15,6 +15,9 @@ export class LyricsCoordinator {
     this._requestGen = 0;
     this._activeController = null;
     this._spotifyNativeTrackKey = '';
+    this._spotifyNativeSynced = false;
+    this._inFlightTrackKey = '';
+    this._inFlightPromise = null;
   }
 
   _cacheSet(trackKey, value) {
@@ -44,6 +47,8 @@ export class LyricsCoordinator {
   cancelInFlight(newTrackKey = '') {
     this._requestGen += 1;
     this._activeTrackKey = newTrackKey;
+    this._inFlightTrackKey = '';
+    this._inFlightPromise = null;
     if (this._activeController) {
       try {
         this._activeController.abort();
@@ -54,6 +59,17 @@ export class LyricsCoordinator {
     }
     if (newTrackKey !== this._spotifyNativeTrackKey) {
       this._spotifyNativeTrackKey = '';
+      this._spotifyNativeSynced = false;
+    }
+  }
+
+  /**
+   * Clear Spotify native lyrics status when Spotify's lyrics panel is closed.
+   */
+  clearSpotifyNativeLyrics(trackKey) {
+    if (trackKey && this._spotifyNativeTrackKey === trackKey) {
+      this._spotifyNativeTrackKey = '';
+      this._spotifyNativeSynced = false;
     }
   }
 
@@ -62,10 +78,19 @@ export class LyricsCoordinator {
    * Returns a normalized lyrics payload if valid for the active track, else null.
    */
   ingestSpotifyNativeLyrics(trackKey, lines, activeIndex = -1) {
-    if (!trackKey || trackKey !== this._activeTrackKey) return null;
-    if (!Array.isArray(lines) || lines.length === 0) return null;
+    if (!trackKey) return null;
+    if (!this._activeTrackKey) {
+      this._activeTrackKey = trackKey;
+    }
+    if (trackKey !== this._activeTrackKey) return null;
+    if (!Array.isArray(lines) || lines.length === 0) {
+      this.clearSpotifyNativeLyrics(trackKey);
+      return null;
+    }
 
     // Cancel any fallback LRCLIB request because Spotify native lyrics are active
+    this._inFlightTrackKey = '';
+    this._inFlightPromise = null;
     if (this._activeController) {
       try {
         this._activeController.abort();
@@ -76,11 +101,12 @@ export class LyricsCoordinator {
     }
 
     this._spotifyNativeTrackKey = trackKey;
+    this._spotifyNativeSynced = activeIndex >= 0;
     const payload = {
       trackKey,
       status: LYRICS_STATUS.SPOTIFY_NATIVE,
       source: 'spotify',
-      synced: activeIndex >= 0,
+      synced: this._spotifyNativeSynced,
       lines: lines.map((text) => ({ time: null, text: String(text) })),
       currentLyricIndex: activeIndex,
       error: null,
@@ -106,14 +132,19 @@ export class LyricsCoordinator {
       };
     }
 
-    // If Spotify native lyrics are already active for this track and not forced refresh, keep them
-    if (!forceRefresh && this._spotifyNativeTrackKey === trackKey) {
+    // If Spotify native synced lyrics are already active for this track, keep them
+    if (!forceRefresh && this._spotifyNativeTrackKey === trackKey && this._spotifyNativeSynced) {
       return null;
     }
 
     if (!forceRefresh) {
       const cached = this.getCached(trackKey);
       if (cached) return cached;
+
+      // Deduplicate concurrent requests for the same track
+      if (this._inFlightPromise && this._inFlightTrackKey === trackKey) {
+        return this._inFlightPromise;
+      }
     }
 
     if (!fallbackEnabled) {
@@ -132,58 +163,77 @@ export class LyricsCoordinator {
     const myGen = this._requestGen;
     const controller = new AbortController();
     this._activeController = controller;
+    this._inFlightTrackKey = trackKey;
 
-    try {
-      const result = await fetchFromLrclib(track, {
-        signal: controller.signal,
-        fetchImpl: this._fetchImpl,
-      });
+    const promise = (async () => {
+      try {
+        const result = await fetchFromLrclib(track, {
+          signal: controller.signal,
+          fetchImpl: this._fetchImpl,
+        });
 
-      // Reject outdated asynchronous response
-      if (myGen !== this._requestGen || this._activeTrackKey !== trackKey) {
-        return null;
-      }
-      this._activeController = null;
+        // Reject outdated asynchronous response
+        if (myGen !== this._requestGen || this._activeTrackKey !== trackKey) {
+          return null;
+        }
+        this._activeController = null;
 
-      if (!result || !Array.isArray(result.lines) || result.lines.length === 0) {
-        const unavailable = {
+        if (!result || !Array.isArray(result.lines) || result.lines.length === 0) {
+          if (this._spotifyNativeTrackKey === trackKey) {
+            return null;
+          }
+          const unavailable = {
+            trackKey,
+            status: LYRICS_STATUS.UNAVAILABLE,
+            source: null,
+            synced: false,
+            lines: [],
+            currentLyricIndex: -1,
+            error: null,
+          };
+          this._cacheSet(trackKey, unavailable);
+          return unavailable;
+        }
+
+        // If unsynced Spotify native lyrics are active and LRCLIB only has unsynced too, keep Spotify native
+        if (this._spotifyNativeTrackKey === trackKey && !result.synced) {
+          return null;
+        }
+
+        const payload = {
           trackKey,
-          status: LYRICS_STATUS.UNAVAILABLE,
+          status: result.synced ? LYRICS_STATUS.SYNCED : LYRICS_STATUS.UNSYNCED,
+          source: result.source,
+          synced: result.synced,
+          lines: result.lines,
+          currentLyricIndex: -1,
+          error: null,
+        };
+        this._cacheSet(trackKey, payload);
+        return payload;
+      } catch (err) {
+        if (err?.name === 'AbortError' || myGen !== this._requestGen || this._activeTrackKey !== trackKey) {
+          return null;
+        }
+        this._activeController = null;
+        return {
+          trackKey,
+          status: LYRICS_STATUS.ERROR,
           source: null,
           synced: false,
           lines: [],
           currentLyricIndex: -1,
-          error: null,
+          error: 'Could not reach LRCLIB. Check your connection and retry.',
         };
-        this._cacheSet(trackKey, unavailable);
-        return unavailable;
+      } finally {
+        if (this._inFlightTrackKey === trackKey && myGen === this._requestGen) {
+          this._inFlightTrackKey = '';
+          this._inFlightPromise = null;
+        }
       }
+    })();
 
-      const payload = {
-        trackKey,
-        status: result.synced ? LYRICS_STATUS.SYNCED : LYRICS_STATUS.UNSYNCED,
-        source: result.source,
-        synced: result.synced,
-        lines: result.lines,
-        currentLyricIndex: -1,
-        error: null,
-      };
-      this._cacheSet(trackKey, payload);
-      return payload;
-    } catch (err) {
-      if (err?.name === 'AbortError' || myGen !== this._requestGen || this._activeTrackKey !== trackKey) {
-        return null;
-      }
-      this._activeController = null;
-      return {
-        trackKey,
-        status: LYRICS_STATUS.ERROR,
-        source: null,
-        synced: false,
-        lines: [],
-        currentLyricIndex: -1,
-        error: 'Could not reach LRCLIB. Check your connection and retry.',
-      };
-    }
+    this._inFlightPromise = promise;
+    return promise;
   }
 }

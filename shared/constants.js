@@ -133,8 +133,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
   lyricsTextAlign: 'center', // 'left' | 'center'
   lyricsHighlightIntensity: 'high', // 'subtle' | 'medium' | 'high'
   lyricsAutoScroll: true,
-  lyricsDefaultWidth: 320,
-  lyricsDefaultHeight: 230,
 
   // Shortcuts
   shortcuts: { ...DEFAULT_SHORTCUTS },

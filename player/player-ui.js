@@ -9,16 +9,17 @@
 import {
   DEFAULT_GEOMETRY,
   DEFAULT_SETTINGS,
+  DEFAULT_SHORTCUTS,
   EDGE_SNAP_MARGIN,
   LYRICS_STATUS,
   MESSAGE_TYPES,
-  STORAGE_KEYS,
 } from '../shared/constants.js';
 import { sendRuntimeMessage } from '../shared/messaging.js';
-import { getGeometry, saveGeometryDebounced, saveGeometryNow } from '../shared/storage.js';
+import { getGeometry } from '../shared/storage.js';
 import {
   clamp,
   computeSnappedPosition,
+  debounce,
   eventToShortcut,
   formatTime,
   hexToRgb,
@@ -61,13 +62,14 @@ export class SpotifyFloatUI {
     this.onMinimizeChange = onMinimizeChange;
 
     this.state = null;
-    this.settings = { ...DEFAULT_SETTINGS };
+    this.settings = { ...DEFAULT_SETTINGS, shortcuts: { ...DEFAULT_SHORTCUTS } };
     this.geometry = JSON.parse(JSON.stringify(DEFAULT_GEOMETRY));
 
     this.lyricsOpen = false;
     this.volumeOpen = false;
     this.activeDrawer = null;
     this.isSeeking = false;
+    this.isAdjustingVolume = false;
     this.lastRenderedTrackKey = '';
     this.lastRenderedArt = '';
     this.lastActiveLyricIdx = -1;
@@ -92,28 +94,31 @@ export class SpotifyFloatUI {
     if (this.destroyed) return;
 
     if (settingsRes?.ok && settingsRes.settings) {
-      this.settings = { ...DEFAULT_SETTINGS, ...settingsRes.settings };
+      this.settings = {
+        ...DEFAULT_SETTINGS,
+        ...settingsRes.settings,
+        shortcuts: { ...DEFAULT_SHORTCUTS, ...(settingsRes.settings.shortcuts || {}) },
+      };
     }
     this.geometry = uiStateRes?.ok && uiStateRes.uiState ? uiStateRes.uiState : await getGeometry();
 
     this.applySettings();
     this._applyGeometry();
 
-    if (this.geometry.isMinimized) {
-      this._setMinimizedVisual(true, false);
-    } else {
-      this._setMinimizedVisual(false, false);
-    }
+    const shouldRestoreMin = this.settings.restoreLastState !== false && this.geometry.isMinimized;
+    this._setMinimizedVisual(shouldRestoreMin, false);
 
     if (stateRes?.ok && stateRes.state) {
       this.applyFullState(stateRes.state);
     }
 
-    if (this.geometry.lyricsOpen) {
-      await this._setLyricsVisual(true, false);
-    }
-    if (this.geometry.volumeOpen) {
-      this._setVolumeOpen(true, false);
+    if (this.settings.restoreLastState !== false) {
+      if (this.geometry.lyricsOpen) {
+        await this._setLyricsVisual(true, false);
+      }
+      if (this.geometry.volumeOpen) {
+        this._setVolumeOpen(true, false);
+      }
     }
 
     // Reveal seamlessly after exact state & geometry are hydrated (no flicker/flash)
@@ -138,6 +143,7 @@ export class SpotifyFloatUI {
               <span class="sf-brand-name" data-el="statusText">Spotify Float</span>
             </div>
             <div class="sf-header-actions">
+              <button class="sf-icon-btn sf-compact-exit-lyrics" data-action="closeLyrics" title="Exit lyrics" aria-label="Exit lyrics">${ICONS.lyrics}</button>
               <button class="sf-icon-btn" data-action="settings" title="Settings" aria-label="Settings">${ICONS.settings}</button>
               <button class="sf-icon-btn" data-action="minimize" title="Minimize to circle" aria-label="Minimize">${ICONS.minimize}</button>
               <button class="sf-icon-btn" data-action="close" title="Close" aria-label="Close">${ICONS.close}</button>
@@ -259,9 +265,15 @@ export class SpotifyFloatUI {
         : '';
     if (fallbackIcon) {
       this.el.miniArt.src = fallbackIcon;
-      this.el.miniArt.onerror = () => {
-        this.el.miniArt.src = fallbackIcon;
-      };
+      this.el.miniArt.addEventListener(
+        'error',
+        () => {
+          if (this.el.miniArt.src !== fallbackIcon) {
+            this.el.miniArt.src = fallbackIcon;
+          }
+        },
+        { once: true }
+      );
     }
   }
 
@@ -274,6 +286,19 @@ export class SpotifyFloatUI {
     this._on(this.root, 'click', (e) => {
       const btn = e.target.closest('[data-action]');
       if (!btn) {
+        // Clickable synced lyric line -> seek to timestamp
+        const lyricLine = e.target.closest('.sf-lyric-line[data-time]');
+        if (lyricLine && this.state?.canSeek) {
+          const targetTime = Number(lyricLine.dataset.time);
+          if (Number.isFinite(targetTime) && targetTime >= 0) {
+            if (this.state) {
+              this.state.position = targetTime;
+              this.state.updatedAt = Date.now();
+            }
+            sendRuntimeMessage(MESSAGE_TYPES.SEEK, { position: targetTime });
+            return;
+          }
+        }
         // Close volume popover if user clicks outside volume popover & volume button
         if (
           this.volumeOpen &&
@@ -289,10 +314,17 @@ export class SpotifyFloatUI {
     });
 
     // Seek bar
+    const endSeeking = () => {
+      this.isSeeking = false;
+    };
     this._on(this.el.seekBar, 'pointerdown', () => {
       this.isSeeking = true;
     });
+    this._on(this.el.seekBar, 'pointerup', endSeeking);
+    this._on(this.el.seekBar, 'pointercancel', endSeeking);
+    this._on(this.el.seekBar, 'blur', endSeeking);
     this._on(this.el.seekBar, 'input', () => {
+      this.isSeeking = true;
       this.el.timeCurrent.textContent = formatTime(Number(this.el.seekBar.value));
     });
     this._on(this.el.seekBar, 'change', async () => {
@@ -307,7 +339,28 @@ export class SpotifyFloatUI {
     });
 
     // Volume bar (inside tap-to-open popover)
+    const sendVolumeDebounced = debounce((vol) => {
+      sendRuntimeMessage(MESSAGE_TYPES.SET_VOLUME, { volume: vol });
+    }, 60);
+    this._sendVolumeDebounced = sendVolumeDebounced;
+    const endVolumeAdjust = () => {
+      this.isAdjustingVolume = false;
+    };
+    this._on(this.el.volumeBar, 'pointerdown', () => {
+      this.isAdjustingVolume = true;
+    });
+    this._on(this.el.volumeBar, 'pointerup', endVolumeAdjust);
+    this._on(this.el.volumeBar, 'pointercancel', endVolumeAdjust);
+    this._on(this.el.volumeBar, 'blur', endVolumeAdjust);
     this._on(this.el.volumeBar, 'input', () => {
+      this.isAdjustingVolume = true;
+      const vol = clamp(Number(this.el.volumeBar.value), 0, 1);
+      this.el.volumePct.textContent = `${Math.round(vol * 100)}%`;
+      sendVolumeDebounced(vol);
+    });
+    this._on(this.el.volumeBar, 'change', () => {
+      this.isAdjustingVolume = false;
+      sendVolumeDebounced.cancel();
       const vol = clamp(Number(this.el.volumeBar.value), 0, 1);
       this.el.volumePct.textContent = `${Math.round(vol * 100)}%`;
       sendRuntimeMessage(MESSAGE_TYPES.SET_VOLUME, { volume: vol });
@@ -350,7 +403,12 @@ export class SpotifyFloatUI {
     this._on(this.el.player, 'pointerenter', markActive);
     this._on(this.el.player, 'pointerleave', markLeave);
 
-    // Minimized orb restores strictly on tap/click (never on hover)
+    // Optional hover-to-reveal on minimized orb
+    this._on(this.el.miniOrb, 'pointerenter', () => {
+      if (this.settings.revealOnHover && this.geometry.isMinimized) {
+        this.setMinimized(false);
+      }
+    });
 
     this._on(this.win, 'keydown', (e) => this._handleKeydown(e));
 
@@ -359,8 +417,12 @@ export class SpotifyFloatUI {
     });
 
     this._on(this.doc, 'visibilitychange', () => {
-      if (!this.destroyed && this.doc.visibilityState === 'visible') {
+      if (this.destroyed) return;
+      if (this.doc.visibilityState === 'visible') {
         this.syncFromGlobal();
+        this._startRafLoop();
+      } else {
+        this._stopRafLoop();
       }
     });
 
@@ -373,7 +435,11 @@ export class SpotifyFloatUI {
       } else if (msg.type === MESSAGE_TYPES.LYRICS_UPDATED) {
         this.applyLyricsState(msg.payload);
       } else if (msg.type === MESSAGE_TYPES.SETTINGS_UPDATED) {
-        this.settings = { ...DEFAULT_SETTINGS, ...msg.payload };
+        this.settings = {
+          ...DEFAULT_SETTINGS,
+          ...msg.payload,
+          shortcuts: { ...DEFAULT_SHORTCUTS, ...(msg.payload?.shortcuts || {}) },
+        };
         this.applySettings();
       } else if (msg.type === MESSAGE_TYPES.SLEEP_TIMER_UPDATED) {
         if (this.state) this.state.sleepTimerEnd = msg.payload?.sleepTimerEnd ?? null;
@@ -386,32 +452,10 @@ export class SpotifyFloatUI {
       chrome.runtime.onMessage.addListener(this._runtimeMessageHandler);
     }
 
-    this._storageChangeHandler = (changes, areaName) => {
-      if (this.destroyed || areaName !== 'local' || !changes[STORAGE_KEYS.GEOMETRY]) return;
-      const nextGeo = changes[STORAGE_KEYS.GEOMETRY].newValue;
-      if (!nextGeo) return;
-      this.geometry = {
-        expanded: { ...this.geometry.expanded, ...(nextGeo.expanded || {}) },
-        minimized: { ...this.geometry.minimized, ...(nextGeo.minimized || {}) },
-        isMinimized: Boolean(nextGeo.isMinimized),
-        lyricsOpen: Boolean(nextGeo.lyricsOpen),
-        lyrics: { ...this.geometry.lyrics, ...(nextGeo.lyrics || {}) },
-      };
-      this._applyGeometry();
-      if (this.el.player.classList.contains('sf-hidden') !== this.geometry.isMinimized) {
-        this._setMinimizedVisual(this.geometry.isMinimized, false);
-      }
-      if (this.lyricsOpen !== this.geometry.lyricsOpen) {
-        this._setLyricsVisual(this.geometry.lyricsOpen, false);
-      }
-    };
-    if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
-      chrome.storage.onChanged.addListener(this._storageChangeHandler);
-    }
-
     if (typeof this.win.ResizeObserver === 'function' && this.el.lyricsViewport) {
       this._lyricsResizeObserver = new this.win.ResizeObserver(() => {
-        if (!this.destroyed && this.lyricsOpen) {
+        if (!this.destroyed && this.lyricsOpen && this.el.lyricsViewport.clientHeight > 0) {
+          this._pendingLyricCenter = false;
           this._centerActiveLyric(true);
         }
       });
@@ -567,10 +611,20 @@ export class SpotifyFloatUI {
   }
 
   _handleKeydown(e) {
-    if (isEditableElement(e.target)) return;
+    const actualTarget = e.composedPath?.()[0] || e.target;
+    if (isEditableElement(actualTarget)) return;
     const pressed = eventToShortcut(e);
     if (!pressed) return;
     const sc = this.settings.shortcuts || {};
+
+    // In Browser Overlay mode, unmodified keys (e.g. Space, Escape) only fire when focus is inside the overlay
+    // so we never hijack page scrolling or media playback on host webpages.
+    const hasModifier = e.ctrlKey || e.altKey || e.metaKey;
+    const isOverlayFocused =
+      this.mode === 'pip' ||
+      Boolean(e.composedPath?.().includes(this.root)) ||
+      this.root.contains(actualTarget);
+    if (!hasModifier && !isOverlayFocused) return;
 
     if (pressed === sc.playPause) {
       e.preventDefault();
@@ -626,6 +680,20 @@ export class SpotifyFloatUI {
 
     this.el.lyricsInline.setAttribute('data-highlight', s.lyricsHighlightIntensity || 'high');
     this.el.lyricsList.setAttribute('data-align', s.lyricsTextAlign === 'left' ? 'left' : 'center');
+
+    if (!s.dynamicArtBackground) {
+      this._resetArtworkColor();
+    } else if (this.state?.artwork && isSafeImageUrl(this.state.artwork)) {
+      this._extractArtworkColor(this.state.artwork);
+    }
+
+    this._resetAutoHideTimer();
+  }
+
+  _resetArtworkColor() {
+    this.root.style.setProperty('--sf-art-r', '29');
+    this.root.style.setProperty('--sf-art-g', '185');
+    this.root.style.setProperty('--sf-art-b', '84');
   }
 
   _applyGeometry() {
@@ -682,7 +750,7 @@ export class SpotifyFloatUI {
     }
 
     if (persist) {
-      this._pushGlobalUiState(this.geometry);
+      this._pushGlobalUiState({ isMinimized: nextMin });
     }
   }
 
@@ -697,7 +765,7 @@ export class SpotifyFloatUI {
     this.el.playerBody.classList.toggle('sf-lyrics-mode', this.lyricsOpen);
 
     if (persist) {
-      this._pushGlobalUiState(this.geometry);
+      this._pushGlobalUiState({ lyricsOpen: this.lyricsOpen });
     }
 
     if (this.lyricsOpen) {
@@ -745,6 +813,15 @@ export class SpotifyFloatUI {
           if (res?.ok && res.lyrics) this.applyLyricsState(res.lyrics);
         });
       }
+    } else if (
+      this.lyricsOpen &&
+      lightState.connected &&
+      lightState.lyricsStatus === LYRICS_STATUS.IDLE &&
+      (!this.state.lyrics || this.state.lyrics.length === 0)
+    ) {
+      sendRuntimeMessage(MESSAGE_TYPES.GET_LYRICS).then((res) => {
+        if (res?.ok && res.lyrics) this.applyLyricsState(res.lyrics);
+      });
     }
   }
 
@@ -764,12 +841,30 @@ export class SpotifyFloatUI {
     if (lyricsPayload.trackKey && lyricsPayload.trackKey !== this.state.trackKey) {
       return;
     }
+    const prevLines = this.state.lyrics || [];
+    const nextLines = Array.isArray(lyricsPayload.lyrics) ? lyricsPayload.lyrics : [];
+    const sameSpotifyLines =
+      this.state.lyricsSource === 'spotify' &&
+      lyricsPayload.lyricsSource === 'spotify' &&
+      lyricsPayload.lyricsStatus === LYRICS_STATUS.SPOTIFY_NATIVE &&
+      prevLines.length > 0 &&
+      prevLines.length === nextLines.length &&
+      prevLines[0]?.text === nextLines[0]?.text &&
+      prevLines[prevLines.length - 1]?.text === nextLines[nextLines.length - 1]?.text &&
+      this.el.lyricsList.children.length === nextLines.length;
+
     this.state.lyricsStatus = lyricsPayload.lyricsStatus;
     this.state.lyricsSource = lyricsPayload.lyricsSource;
     this.state.lyricsSynced = Boolean(lyricsPayload.lyricsSynced);
-    this.state.lyrics = Array.isArray(lyricsPayload.lyrics) ? lyricsPayload.lyrics : [];
+    this.state.lyrics = nextLines;
     this.state.currentLyricIndex = lyricsPayload.currentLyricIndex ?? -1;
     this.state.lyricsError = lyricsPayload.lyricsError || null;
+
+    if (sameSpotifyLines) {
+      this._highlightLyricIndex(this.state.currentLyricIndex, false);
+      return;
+    }
+
     this.lastActiveLyricIdx = -1;
     this._renderLyricsDom();
   }
@@ -825,8 +920,10 @@ export class SpotifyFloatUI {
         this.el.miniArt.src = s.artwork;
       }
     } else {
+      this.lastRenderedArt = '';
       this.el.artImg.style.display = 'none';
       this.el.artPlaceholder.style.display = 'flex';
+      this._resetArtworkColor();
     }
 
     this.el.playPauseBtn.innerHTML = s.isPlaying ? ICONS.pause : ICONS.play;
@@ -850,7 +947,7 @@ export class SpotifyFloatUI {
 
     this.el.volumeBar.disabled = !s.canControlVolume;
     this.el.volumeBtn.disabled = !s.canControlVolume;
-    if (typeof s.volume === 'number') {
+    if (!this.isAdjustingVolume && typeof s.volume === 'number') {
       this.el.volumeBar.value = String(s.volume);
       this.el.volumePct.textContent = `${Math.round(s.volume * 100)}%`;
     }
@@ -901,6 +998,8 @@ export class SpotifyFloatUI {
     const s = this.state;
     const list = this.el.lyricsList;
     list.textContent = '';
+    this.lastActiveLyricIdx = -1;
+    this._pendingLyricCenter = false;
 
     if (!s || !s.connected) {
       this.el.lyricsSourceTag.textContent = 'Offline';
@@ -939,13 +1038,37 @@ export class SpotifyFloatUI {
       const div = this.doc.createElement('div');
       div.className = 'sf-lyric-line';
       div.dataset.idx = String(idx);
+      if (typeof line.time === 'number' && Number.isFinite(line.time)) {
+        div.dataset.time = String(line.time);
+        div.classList.add('sf-lyric-seekable');
+      }
       div.textContent = line.text || '';
       frag.appendChild(div);
     });
     list.appendChild(frag);
 
+    this._syncLyricsHighlight(true);
+  }
+
+  _getEstimatedPosition() {
+    const s = this.state;
+    if (!s || !s.connected) return 0;
+    let estPos = s.position || 0;
+    if (s.isPlaying && s.updatedAt > 0) {
+      const elapsed = (Date.now() - s.updatedAt) / 1000;
+      estPos = clamp(estPos + elapsed * (s.playbackRate || 1), 0, s.duration || estPos + elapsed);
+    }
+    return estPos;
+  }
+
+  _syncLyricsHighlight(instant = false) {
+    const s = this.state;
+    if (!s || !s.connected || !Array.isArray(s.lyrics) || s.lyrics.length === 0) return;
     if (s.lyricsSource === 'spotify' && typeof s.currentLyricIndex === 'number') {
-      this._highlightLyricIndex(s.currentLyricIndex);
+      this._highlightLyricIndex(s.currentLyricIndex, instant);
+    } else if (s.lyricsSynced && s.lyricsSource === 'lrclib') {
+      const idx = findActiveLyricIndex(s.lyrics, this._getEstimatedPosition());
+      this._highlightLyricIndex(idx, instant);
     }
   }
 
@@ -981,28 +1104,37 @@ export class SpotifyFloatUI {
     viewport.scrollTo({ top: targetTop, behavior: instant ? 'auto' : 'smooth' });
   }
 
-  _highlightLyricIndex(activeIdx) {
-    if (activeIdx === this.lastActiveLyricIdx) return;
-    this.lastActiveLyricIdx = activeIdx;
+  _highlightLyricIndex(activeIdx, instant = false) {
+    if (activeIdx === this.lastActiveLyricIdx && !this._pendingLyricCenter) return;
     const nodes = this.el.lyricsList.children;
-    for (let i = 0; i < nodes.length; i++) {
-      const node = nodes[i];
-      node.classList.toggle('sf-lyric-active', i === activeIdx);
-      node.classList.toggle('sf-lyric-past', activeIdx >= 0 && i < activeIdx);
+    if (activeIdx !== this.lastActiveLyricIdx) {
+      this.lastActiveLyricIdx = activeIdx;
+      for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i];
+        node.classList.toggle('sf-lyric-active', i === activeIdx);
+        node.classList.toggle('sf-lyric-past', activeIdx >= 0 && i < activeIdx);
+      }
     }
-    this._centerActiveLyric(false);
+    const viewport = this.el.lyricsViewport;
+    if (!viewport || viewport.clientHeight <= 0) {
+      this._pendingLyricCenter = activeIdx >= 0;
+      return;
+    }
+    this._pendingLyricCenter = false;
+    this._centerActiveLyric(instant);
   }
 
   _startRafLoop() {
+    if (this.rafId || this.destroyed) return;
+    if (this.mode === 'overlay' && this.doc.visibilityState === 'hidden') return;
     const tick = () => {
-      if (this.destroyed) return;
+      if (this.destroyed || (this.mode === 'overlay' && this.doc.visibilityState === 'hidden')) {
+        this.rafId = null;
+        return;
+      }
       const s = this.state;
       if (s && s.connected) {
-        let estPos = s.position || 0;
-        if (s.isPlaying && s.updatedAt > 0) {
-          const elapsed = (Date.now() - s.updatedAt) / 1000;
-          estPos = clamp(estPos + elapsed * (s.playbackRate || 1), 0, s.duration || estPos + elapsed);
-        }
+        const estPos = this._getEstimatedPosition();
 
         if (!this.isSeeking) {
           this.el.seekBar.value = String(estPos);
@@ -1017,6 +1149,13 @@ export class SpotifyFloatUI {
       this.rafId = this.win.requestAnimationFrame(tick);
     };
     this.rafId = this.win.requestAnimationFrame(tick);
+  }
+
+  _stopRafLoop() {
+    if (this.rafId) {
+      this.win.cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
   }
 
   async _toggleDrawer(kind) {
@@ -1177,7 +1316,9 @@ export class SpotifyFloatUI {
 
   _startSleepCountdownLoop() {
     this.sleepCountdownTimer = setInterval(() => {
-      if (!this.destroyed) this._updateSleepBadge();
+      if (!this.destroyed && this.state?.sleepTimerEnd && this.doc.visibilityState !== 'hidden') {
+        this._updateSleepBadge();
+      }
     }, 1000);
   }
 
@@ -1313,9 +1454,11 @@ export class SpotifyFloatUI {
       resizing = false;
       this.win.removeEventListener('pointermove', onMove);
       this.win.removeEventListener('pointerup', onUp);
-      this.geometry[geoKey].width = Math.round(parseFloat(targetEl.style.width) || origW);
-      this.geometry[geoKey].height = Math.round(parseFloat(targetEl.style.height) || origH);
-      this._pushGlobalUiState({ [geoKey]: this.geometry[geoKey] });
+      const nextWidth = Math.round(parseFloat(targetEl.style.width) || origW);
+      const nextHeight = Math.round(parseFloat(targetEl.style.height) || origH);
+      this.geometry[geoKey].width = nextWidth;
+      this.geometry[geoKey].height = nextHeight;
+      this._pushGlobalUiState({ [geoKey]: { width: nextWidth, height: nextHeight } });
     };
 
     this._on(handleEl, 'pointerdown', onDown);
@@ -1355,7 +1498,8 @@ export class SpotifyFloatUI {
       this._lyricsResizeObserver.disconnect();
       this._lyricsResizeObserver = null;
     }
-    if (this.rafId) this.win.cancelAnimationFrame(this.rafId);
+    this._stopRafLoop();
+    if (this._sendVolumeDebounced) this._sendVolumeDebounced.cancel();
     if (this.sleepCountdownTimer) clearInterval(this.sleepCountdownTimer);
     this._clearAutoHideTimer();
 
@@ -1371,14 +1515,6 @@ export class SpotifyFloatUI {
     if (this._runtimeMessageHandler && typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
       try {
         chrome.runtime.onMessage.removeListener(this._runtimeMessageHandler);
-      } catch {
-        // Ignore
-      }
-    }
-
-    if (this._storageChangeHandler && typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
-      try {
-        chrome.storage.onChanged.removeListener(this._storageChangeHandler);
       } catch {
         // Ignore
       }

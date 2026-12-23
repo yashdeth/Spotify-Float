@@ -19,6 +19,7 @@ const openSettingsBtn = document.getElementById('openSettingsBtn');
 const feedbackMsg = document.getElementById('feedbackMsg');
 
 let currentMode = PRESENTATION_MODES.PIP;
+let overlayAllSites = true;
 
 function renderState(state) {
   if (!state) return;
@@ -68,6 +69,7 @@ async function init() {
   ]);
   if (stateRes?.ok) renderState(stateRes.state);
   if (settingsRes?.ok && settingsRes.settings) {
+    overlayAllSites = settingsRes.settings.overlayAllSites !== false;
     renderMode(settingsRes.settings.presentationMode);
   }
 }
@@ -92,7 +94,7 @@ modeOverlayBtn.addEventListener('click', async () => {
 
 launchBtn.addEventListener('click', async () => {
   setFeedback('');
-  if (currentMode === PRESENTATION_MODES.OVERLAY && chrome.permissions?.contains) {
+  if (currentMode === PRESENTATION_MODES.OVERLAY && overlayAllSites && chrome.permissions?.contains) {
     try {
       const hasAll = await chrome.permissions.contains({ origins: ['http://*/*', 'https://*/*'] });
       if (!hasAll && chrome.permissions?.request) {
